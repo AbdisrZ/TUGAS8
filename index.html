@@ -1,0 +1,745 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Studi Kasus Jaringan - PT. Solusi Digital</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <!-- Chosen Palette: Simple Neutral (Tailwind Grays) -->
+    <!-- Application Structure Plan: Arsitektur aplikasi ini dirancang ulang dari laporan linear menjadi 4 bagian tematik yang dapat diakses melalui navigasi utama: (1) Ringkasan Proyek, (2) Rencana IP & VLAN, (3) Konfigurasi Perangkat, (4) Hasil Tes. Struktur ini dipilih untuk usabilitas, memungkinkan pengguna untuk langsung melompat ke fase proyek yang relevan (misalnya, hanya melihat Rencana IP, atau hanya mengecek Konfigurasi ACL). Interaksi utama adalah melalui tab dan dropdown yang memfilter konten secara dinamis (misalnya, menampilkan alokasi IP per-VLAN, konfigurasi per-perangkat, atau hasil tes per-skenario). Ini jauh lebih mudah dijelajahi daripada laporan teks yang panjang. -->
+    <!-- Visualization & Content Choices: 
+        - Laporan Info: Konsep Kunci (VLAN, VLSM) -> Goal: Inform -> Viz: Teks dinamis -> Interaction: JS show/hide (tombol) -> Justification: Menyajikan definisi kompleks secara ringkas dan sesuai permintaan. -> Library: Vanilla JS.
+        - Laporan Info: Topologi Fisik -> Goal: Organize -> Viz: Diagram berbasis HTML/Tailwind -> Interaction: Statis -> Justification: Representasi visual sederhana dari struktur fisik, menghindari SVG. -> Library: HTML/CSS.
+        - Laporan Info: Tabel Alokasi IP Final (Data Kritis) -> Goal: Explore/Compare -> Viz: Dropdown, Kartu Info Dinamis, Grafik Donat (Chart.js) -> Interaction: Dropdown 'onchange' memperbarui kartu info (rentang IP, gateway, dll.) dan data grafik (efisiensi subnet) -> Justification: Mengubah tabel data padat menjadi alat eksplorasi interaktif yang menyoroti efisiensi VLSM. -> Library: Vanilla JS + Chart.js (Canvas).
+        - Laporan Info: Blok Konfigurasi -> Goal: Organize -> Viz: Tab/Tombol dan blok <pre> -> Interaction: Tombol 'onclick' menampilkan/menyembunyikan konfigurasi yang relevan -> Justification: Pengorganisasian kode yang rapi, lebih baik daripada scroll panjang. -> Library: Vanilla JS.
+        - Laporan Info: Tabel Hasil Tes -> Goal: Verify/Inform -> Viz: Dropdown dan Kartu Info Dinamis -> Interaction: Dropdown 'onchange' memperbarui kartu yang menampilkan detail skenario, perintah, dan hasil (sukses/gagal) -> Justification: Memudahkan peninjauan hasil validasi satu per satu. -> Library: Vanilla JS.
+    -->
+    <!-- CONFIRMATION: NO SVG graphics used. NO Mermaid JS used. -->
+    <style>
+        body {
+            background-color: #f9fafb; 
+            font-family: 'Inter', sans-serif;
+        }
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+        
+        nav a {
+            transition: all 0.2s ease-in-out;
+        }
+        .nav-active {
+            border-bottom-width: 2px;
+            border-color: #3b82f6;
+            color: #3b82f6;
+            font-weight: 600;
+        }
+        .nav-inactive {
+            color: #6b7280;
+        }
+        .nav-inactive:hover {
+            color: #374151;
+        }
+        
+        .config-code {
+            background-color: #1f2937;
+            color: #d1d5db;
+            font-family: 'Courier New', Courier, monospace;
+            white-space: pre;
+            overflow-x: auto;
+        }
+        
+        .tab-btn {
+            transition: all 0.2s ease-in-out;
+        }
+        .tab-active {
+            background-color: #3b82f6;
+            color: #ffffff;
+        }
+        .tab-inactive {
+            background-color: #e5e7eb;
+            color: #374151;
+        }
+        .tab-inactive:hover {
+            background-color: #d1d5db;
+        }
+        
+        .result-success {
+            color: #10b981;
+            font-weight: 700;
+        }
+        .result-fail {
+            color: #ef4444;
+            font-weight: 700;
+        }
+
+        .chart-container {
+            position: relative;
+            width: 100%;
+            max-width: 400px;
+            margin-left: auto;
+            margin-right: auto;
+            height: 300px;
+            max-height: 350px;
+        }
+        @media (min-width: 640px) {
+            .chart-container {
+                height: 350px;
+            }
+        }
+    </style>
+</head>
+<body class="bg-gray-50 text-gray-900">
+
+    <header class="bg-white shadow-sm sticky top-0 z-50">
+        <div class="container mx-auto px-4 sm:px-6 lg:px-8">
+            <div class="flex justify-between items-center h-16">
+                <h1 class="text-xl sm:text-2xl font-bold text-blue-600">Studi Kasus Jaringan: PT. Solusi Digital</h1>
+                <nav class="hidden md:flex space-x-4">
+                    <a href="#ringkasan" class="nav-link py-5 px-1 text-sm font-medium nav-active" data-section="ringkasan">Ringkasan Proyek</a>
+                    <a href="#rencana" class="nav-link py-5 px-1 text-sm font-medium nav-inactive" data-section="rencana">Rencana IP & VLAN</a>
+                    <a href="#konfigurasi" class="nav-link py-5 px-1 text-sm font-medium nav-inactive" data-section="konfigurasi">Konfigurasi Perangkat</a>
+                    <a href="#tes" class="nav-link py-5 px-1 text-sm font-medium nav-inactive" data-section="tes">Hasil Tes & Verifikasi</a>
+                </nav>
+                <div class="md:hidden">
+                    <select id="mobile-nav" class="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500">
+                        <option value="ringkasan">Ringkasan Proyek</option>
+                        <option value="rencana">Rencana IP & VLAN</option>
+                        <option value="konfigurasi">Konfigurasi Perangkat</option>
+                        <option value="tes">Hasil Tes & Verifikasi</option>
+                    </select>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <main class="container mx-auto p-4 sm:p-6 lg:p-8">
+
+        <!-- Bagian 1: Ringkasan Proyek -->
+        <section id="ringkasan-section" class="app-section space-y-6">
+            <p class="text-base text-gray-700">Selamat datang di dasbor interaktif untuk studi kasus jaringan PT. Solusi Digital. Bagian ini memberikan gambaran umum tentang skenario, tujuan utama, topologi fisik, dan konsep-konsep kunci yang digunakan dalam perancangan jaringan ini.</p>
+            
+            <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                
+                <div class="lg:col-span-2 bg-white p-6 rounded-xl shadow-md space-y-4">
+                    <h2 class="text-xl font-semibold text-gray-800 border-b pb-2">Skenario & Tujuan Keamanan</h2>
+                    <p class="text-gray-700">Studi kasus ini berfokus pada **PT. Solusi Digital**, sebuah startup di kantor baru 2 lantai. Diberikan blok IP **`192.168.50.0 /24`**, tujuannya adalah merancang jaringan yang aman dan efisien.</p>
+                    <ul class="list-disc list-inside space-y-2 text-gray-700">
+                        <li>
+                            <span class="font-semibold text-red-600">Isolasi Keuangan (VLAN 20):</span> Sangat rahasia. Hanya boleh diakses oleh **Manajemen (VLAN 10)**. Akses dari IT, Marketing, dan Tamu harus diblokir total.
+                        </li>
+                        <li>
+                            <span class="font-semibold text-yellow-600">Isolasi Tamu (VLAN 99):</span> Harus terisolasi penuh dari semua jaringan internal. Tamu hanya diizinkan mengakses internet.
+                        </li>
+                    </ul>
+                </div>
+
+                <div class="bg-white p-6 rounded-xl shadow-md space-y-4">
+                    <h2 class="text-xl font-semibold text-gray-800 border-b pb-2">Kebutuhan Perangkat</h2>
+                    <table class="w-full text-left text-sm text-gray-700">
+                        <thead>
+                            <tr class="border-b">
+                                <th class="py-2">Departemen</th>
+                                <th class="py-2 text-right">Jumlah</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr><td class="py-1 font-medium">Manajemen (VLAN 10)</td><td class="py-1 text-right">7</td></tr>
+                            <tr><td class="py-1 font-medium">Keuangan (VLAN 20)</td><td class="py-1 text-right">14</td></tr>
+                            <tr><td class="py-1 font-medium">IT & Teknis (VLAN 30)</td><td class="py-1 text-right">26</td></tr>
+                            <tr><td class="py-1 font-medium">Marketing (VLAN 40)</td><td class="py-1 text-right">11</td></tr>
+                            <tr><td class="py-1 font-medium">Wi-Fi Tamu (VLAN 99)</td><td class="py-1 text-right">~30</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <div class="bg-white p-6 rounded-xl shadow-md">
+                    <h2 class="text-xl font-semibold text-gray-800 border-b pb-2">Topologi Fisik (Diagram)</h2>
+                    <p class="text-sm text-gray-600 mb-4">Topologi ini menggunakan 1 Router, 3 Switch, dan 2 AP untuk memenuhi kebutuhan port dan segmentasi.</p>
+                    <div class="space-y-4 text-center font-medium">
+                        <div class="p-3 bg-blue-100 border border-blue-300 rounded-lg shadow">Router 1 (Gateway & ACL)</div>
+                        <div class="text-2xl text-blue-400">↓</div>
+                        <div class="p-3 bg-green-100 border border-green-300 rounded-lg shadow">SW-L1 (Lantai 1, APs)</div>
+                        <div class="text-2xl text-green-400">↓</div>
+                        <div class="p-3 bg-green-100 border border-green-300 rounded-lg shadow">SW-L2A (Lantai 2, IT)</div>
+                        <div class="text-2xl text-green-400">↓</div>
+                        <div class="p-3 bg-green-100 border border-green-300 rounded-lg shadow">SW-L2B (Lantai 2, IT & Marketing)</div>
+                    </div>
+                </div>
+
+                <div class="bg-white p-6 rounded-xl shadow-md">
+                    <h2 class="text-xl font-semibold text-gray-800 border-b pb-2">Konsep Kunci</h2>
+                    <p class="text-sm text-gray-600 mb-4">Proyek ini bergantung pada tiga konsep teknis utama. Klik untuk melihat penjelasan.</p>
+                    <div class="space-y-3">
+                        <button class="konsep-btn w-full text-left p-3 bg-gray-100 hover:bg-gray-200 rounded-lg font-semibold" data-konsep="vlan">1. VLAN (Virtual LAN)</button>
+                        <button class="konsep-btn w-full text-left p-3 bg-gray-100 hover:bg-gray-200 rounded-lg font-semibold" data-konsep="vlsm">2. Subnetting (VLSM)</button>
+                        <button class="konsep-btn w-full text-left p-3 bg-gray-100 hover:bg-gray-200 rounded-lg font-semibold" data-konsep="acl">3. Router-on-a-Stick & ACL</button>
+                    </div>
+                    <div id="konsep-deskripsi" class="mt-4 p-4 bg-blue-50 border border-blue-200 rounded-lg text-gray-700 hidden">
+                        Pilih sebuah konsep untuk dibaca penjelasannya.
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Bagian 2: Rencana IP & VLAN -->
+        <section id="rencana-section" class="app-section hidden space-y-6">
+            <p class="text-base text-gray-700">Bagian ini merinci arsitektur logika jaringan. Fokus utamanya adalah bagaimana 5 VLAN dirancang dan bagaimana blok IP `192.168.50.0 /24` dibagi secara efisien menggunakan VLSM. Pilih VLAN di bawah ini untuk menjelajahi alokasi IP dan efisiensi subnetnya.</p>
+            
+            <div class="bg-white p-6 rounded-xl shadow-md">
+                <label for="vlan-select" class="block text-sm font-medium text-gray-700">Pilih VLAN untuk dijelajahi:</label>
+                <select id="vlan-select" class="mt-1 block w-full md:w-1/2 rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 text-lg p-2">
+                    <option value="vlan10">VLAN 10 - Manajemen</option>
+                    <option value="vlan20">VLAN 20 - Keuangan</option>
+                    <option value="vlan30">VLAN 30 - IT & Teknis</option>
+                    <option value="vlan40">VLAN 40 - Marketing</option>
+                    <option value="vlan99">VLAN 99 - Tamu (Wi-Fi)</option>
+                </select>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <div class="bg-white p-6 rounded-xl shadow-md">
+                    <h2 id="vlan-title" class="text-2xl font-semibold text-blue-600 mb-4 border-b pb-2">VLAN 10 - Manajemen</h2>
+                    <div class="space-y-3 text-gray-800">
+                        <div>
+                            <div class="text-xs text-gray-500 uppercase">Alokasi Blok</div>
+                            <div id="vlan-network" class="text-lg font-mono">192.168.50.144 /28</div>
+                        </div>
+                        <div>
+                            <div class="text-xs text-gray-500 uppercase">Subnet Mask</div>
+                            <div id="vlan-mask" class="text-lg font-mono">255.255.255.240</div>
+                        </div>
+                        <div>
+                            <div class="text-xs text-gray-500 uppercase">IP Gateway (Router)</div>
+                            <div id="vlan-gateway" class="text-lg font-mono">192.168.50.145</div>
+                        </div>
+                        <div>
+                            <div class="text-xs text-gray-500 uppercase">Rentang IP Host (Perangkat)</div>
+                            <div id="vlan-range" class="text-lg font-mono">192.168.50.146 - 192.168.50.158</div>
+                        </div>
+                    </div>
+                </div>
+                <div class="bg-white p-6 rounded-xl shadow-md">
+                    <h2 class="text-2xl font-semibold text-blue-600 mb-4 border-b pb-2">Efisiensi Subnet</h2>
+                    <div class="flex items-center justify-between mb-2">
+                        <div>
+                            <div class="text-xs text-gray-500 uppercase">Total IP yang Dibutuhkan</div>
+                            <div id="vlan-kebutuhan" class="text-2xl font-bold text-gray-800">8 IP</div>
+                        </div>
+                        <div>
+                            <div class="text-xs text-gray-500 uppercase">Total IP yang Dialokasikan</div>
+                            <div id="vlan-total" class="text-2xl font-bold text-gray-800">14 IP</div>
+                        </div>
+                    </div>
+                    <div class="chart-container">
+                        <canvas id="ipAllocationChart"></canvas>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Bagian 3: Konfigurasi Perangkat -->
+        <section id="konfigurasi-section" class="app-section hidden space-y-6">
+            <p class="text-base text-gray-700">Bagian ini berisi semua perintah konfigurasi final yang diterapkan pada perangkat di Cisco Packet Tracer. Gunakan tombol di bawah ini untuk beralih antara konfigurasi Router, Switch Lantai 1, dan Switch Lantai 2.</p>
+            
+            <div class="bg-white rounded-xl shadow-md">
+                <div class="p-4 border-b border-gray-200">
+                    <div class="flex flex-wrap gap-2">
+                        <button class="tab-btn py-2 px-4 rounded-md text-sm font-medium tab-active" data-config="router">Router 1</button>
+                        <button class="tab-btn py-2 px-4 rounded-md text-sm font-medium tab-inactive" data-config="sw-l1">SW-L1 (Lantai 1)</button>
+                        <button class="tab-btn py-2 px-4 rounded-md text-sm font-medium tab-inactive" data-config="sw-l2a">SW-L2A (Lantai 2)</button>
+                        <button class="tab-btn py-2 px-4 rounded-md text-sm font-medium tab-inactive" data-config="sw-l2b">SW-L2B (Lantai 2)</button>
+                    </div>
+                </div>
+                
+                <div id="config-content" class="p-4 md:p-6">
+                    <div id="router-config" class="config-view">
+                        <h2 class="text-xl font-semibold text-gray-800 mb-4">Konfigurasi Router 1 (Gateway & ACL)</h2>
+                        <h3 class="font-semibold text-gray-700 mt-4 mb-2">1. Inter-VLAN Routing (Router-on-a-Stick)</h3>
+                        <pre class="config-code p-4 rounded-md text-sm">
+interface GigabitEthernet0/0/0
+ no shutdown
+
+interface GigabitEthernet0/0/0.10
+ encapsulation dot1Q 10
+ ip address 192.168.50.145 255.255.255.240
+ no shutdown
+
+interface GigabitEthernet0/0/0.20
+ encapsulation dot1Q 20
+ ip address 192.168.50.97 255.255.255.224
+ no shutdown
+
+interface GigabitEthernet0/0/0.30
+ encapsulation dot1Q 30
+ ip address 192.168.50.65 255.255.255.224
+ no shutdown
+
+interface GigabitEthernet0/0/0.40
+ encapsulation dot1Q 40
+ ip address 192.168.50.129 255.255.255.240
+ no shutdown
+
+interface GigabitEthernet0/0/0.99
+ encapsulation dot1Q 99
+ ip address 192.168.50.1 255.255.255.192
+ no shutdown</pre
+                        >
+                        
+                        <h3 class="font-semibold text-gray-700 mt-6 mb-2">2. Keamanan (Access Control Lists)</h3>
+                        <pre class="config-code p-4 rounded-md text-sm">
+! --- ACL Isolasi Keuangan (VLAN 20) ---
+ip access-list extended BLOKIR_KE_KEUANGAN
+ permit ip 192.168.50.144 0.0.0.15 any
+ deny ip 192.168.50.0 0.0.0.255 any
+! ... Terapkan di Gi0/0/0.20 (out)
+interface GigabitEthernet0/0/0.20
+ ip access-group BLOKIR_KE_KEUANGAN out
+
+! --- ACL Isolasi Tamu (VLAN 99) ---
+ip access-list extended ISOLASI_TAMU
+ deny ip 192.168.50.0 0.0.0.255 192.168.50.0 0.0.0.255
+ permit ip any any
+! ... Terapkan di Gi0/0/0.99 (in)
+interface GigabitEthernet0/0/0.99
+ ip access-group ISOLASI_TAMU in</pre
+                        >
+                    </div>
+
+                    <div id="sw-l1-config" class="config-view hidden">
+                        <h2 class="text-xl font-semibold text-gray-800 mb-4">Konfigurasi SW-L1 (Lantai 1)</h2>
+                        <h3 class="font-semibold text-gray-700 mt-4 mb-2">1. Database VLAN (Juga di switch lain)</h3>
+                        <pre class="config-code p-4 rounded-md text-sm">
+vlan 10
+ name MANAJEMEN
+vlan 20
+ name KEUANGAN
+vlan 30
+ name IT_TEKNIS
+vlan 40
+ name MARKETING
+vlan 99
+ name TAMU</pre>
+                        <h3 class="font-semibold text-gray-700 mt-6 mb-2">2. Konfigurasi Port (Access & Trunk)</h3>
+                        <pre class="config-code p-4 rounded-md text-sm">
+! --- Port Access (PC/AP) ---
+interface range FastEthernet0/1 - 7
+ switchport mode access
+ switchport access vlan 10
+ no shutdown
+
+interface range FastEthernet0/8 - 21
+ switchport mode access
+ switchport access vlan 20
+ no shutdown
+
+interface FastEthernet0/23
+ switchport mode access
+ switchport access vlan 10
+ no shutdown
+
+interface FastEthernet0/24
+ switchport mode access
+ switchport access vlan 99
+ no shutdown
+
+! --- Port Trunk (Pipa Utama) ---
+interface GigabitEthernet0/1
+ switchport mode trunk
+ switchport trunk allowed vlan 10,20,30,40,99
+ no shutdown
+
+interface GigabitEthernet0/2
+ switchport mode trunk
+ switchport trunk allowed vlan 10,20,30,40,99
+ no shutdown</pre
+                        >
+                    </div>
+
+                    <div id="sw-l2a-config" class="config-view hidden">
+                        <h2 class="text-xl font-semibold text-gray-800 mb-4">Konfigurasi SW-L2A (Lantai 2 - Switch A)</h2>
+                         <h3 class="font-semibold text-gray-700 mt-4 mb-2">1. Konfigurasi Port (Access & Trunk)</h3>
+                        <pre class="config-code p-4 rounded-md text-sm">
+! --- Port Access (PC/AP) ---
+interface range FastEthernet0/1 - 24
+ switchport mode access
+ switchport access vlan 30
+ no shutdown
+
+! --- Port Trunk (Pipa Utama) ---
+interface GigabitEthernet0/1
+ switchport mode trunk
+ switchport trunk allowed vlan 10,20,30,40,99
+ no shutdown
+
+interface GigabitEthernet0/2
+ switchport mode trunk
+ switchport trunk allowed vlan 10,20,30,40,99
+ no shutdown</pre
+                        >
+                    </div>
+                    
+                    <div id="sw-l2b-config" class="config-view hidden">
+                        <h2 class="text-xl font-semibold text-gray-800 mb-4">Konfigurasi SW-L2B (Lantai 2 - Switch B)</h2>
+                         <h3 class="font-semibold text-gray-700 mt-4 mb-2">1. Konfigurasi Port (Access & Trunk)</h3>
+                        <pre class="config-code p-4 rounded-md text-sm">
+! --- Port Access (PC/AP) ---
+interface range FastEthernet0/1 - 2
+ switchport mode access
+ switchport access vlan 30
+ no shutdown
+
+interface range FastEthernet0/3 - 13
+ switchport mode access
+ switchport access vlan 40
+ no shutdown
+
+! --- Port Trunk (Pipa Utama) ---
+interface GigabitEthernet0/1
+ switchport mode trunk
+ switchport trunk allowed vlan 10,20,30,40,99
+ no shutdown</pre
+                        >
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Bagian 4: Hasil Tes & Verifikasi -->
+        <section id="tes-section" class="app-section hidden space-y-6">
+            <p class="text-base text-gray-700">Tahap akhir adalah pengujian untuk memvalidasi konektivitas dan keamanan. Bagian ini menunjukkan hasil dari skenario pengujian `ping` (ICMP) yang dilakukan untuk membuktikan bahwa semua aturan (terutama ACL) berfungsi seperti yang diharapkan.</p>
+
+            <div class="bg-white p-6 rounded-xl shadow-md">
+                <label for="test-select" class="block text-sm font-medium text-gray-700">Pilih Skenario Tes untuk Dilihat:</label>
+                <select id="test-select" class="mt-1 block w-full md:w-1/2 rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 text-lg p-2">
+                    <option value="test1">Tes Izin: Manajemen -> Keuangan</option>
+                    <option value="test2">Tes Blokir: IT -> Keuangan</option>
+                    <option value="test3">Tes Isolasi: Tamu -> Internal</option>
+                    <option value="test4">Tes Konektivitas: PC -> Gateway</option>
+                    <option value="test5">Tes Routing: IT -> Marketing</option>
+                </select>
+            </div>
+
+            <div class="bg-white p-6 rounded-xl shadow-md">
+                <h2 id="test-title" class="text-2xl font-semibold text-blue-600 mb-4 border-b pb-2">Tes Izin: Manajemen -> Keuangan</h2>
+                
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4 text-center">
+                    <div class="bg-gray-50 p-3 rounded-lg">
+                        <div class="text-xs text-gray-500 uppercase">Asal</div>
+                        <div id="test-source" class="text-base font-semibold text-gray-800">Manajemen (VLAN 10)</div>
+                    </div>
+                    <div class="bg-gray-50 p-3 rounded-lg">
+                        <div class="text-xs text-gray-500 uppercase">Tujuan</div>
+                        <div id="test-dest" class="text-base font-semibold text-gray-800">Keuangan (VLAN 20)</div>
+                    </div>
+                    <div class="bg-gray-50 p-3 rounded-lg">
+                        <div class="text-xs text-gray-500 uppercase">Hasil yang Diharapkan</div>
+                        <div id="test-expected" class="text-base font-semibold text-gray-800">BERHASIL</div>
+                    </div>
+                </div>
+
+                <div class="mb-4">
+                    <div class="text-xs text-gray-500 uppercase">Perintah</div>
+                    <pre id="test-command" class="config-code p-3 rounded-md text-sm mt-1">C:\> ping 192.168.50.98</pre>
+                </div>
+                
+                <div class="mb-4">
+                    <div class="text-xs text-gray-500 uppercase">Hasil Aktual</div>
+                    <div id="test-actual" class="text-2xl font-bold result-success">BERHASIL (Reply from...)</div>
+                </div>
+
+                <div>
+                    <div class="text-xs text-gray-500 uppercase">Analisis</div>
+                    <p id="test-analysis" class="text-gray-700 mt-1">Sukses! Ini bukti utama kalau ACL kita jalan. Aturan 'permit' (boleh lewat) untuk VLAN 10 ke VLAN 20 terbukti berhasil.</p>
+                </div>
+            </div>
+        </section>
+
+    </main>
+
+    <footer class="text-center py-6 mt-10 border-t border-gray-200">
+        <p class="text-sm text-gray-600">Dasbor Interaktif Studi Kasus Jaringan - Dibuat dari Laporan Proyek</p>
+    </footer>
+
+    <script>
+        const allData = {
+            konsep: {
+                vlan: "VLAN (Virtual LAN) adalah cara memisahkan jaringan secara logika, bukan fisik. Walaupun PC nyolok di switch yang sama, PC di VLAN 10 tidak bisa 'melihat' PC di VLAN 20. Ini bagus untuk keamanan dan mengurangi 'kebisingan' jaringan.",
+                vlsm: "Subnetting (VLSM) adalah teknik 'memotong-motong' blok IP utama menjadi beberapa blok kecil yang ukurannya bervariasi. Tujuannya agar efisien dan tidak boros IP. Departemen yang butuh banyak IP (seperti IT) dapat blok besar, yang butuh sedikit (seperti Manajemen) dapat blok kecil.",
+                acl: "Router-on-a-Stick adalah teknik menggunakan satu port router fisik untuk menjadi gateway bagi banyak VLAN (dengan sub-interface). ACL (Access Control List) adalah 'satpam' atau firewall yang kita pasang di gateway itu untuk mengatur siapa boleh 'ngobrol' dengan siapa."
+            },
+            ipPlan: {
+                vlan10: {
+                    nama: "VLAN 10 - Manajemen",
+                    network: "192.168.50.144 /28",
+                    mask: "255.255.255.240",
+                    gateway: "192.168.50.145",
+                    range: "192.168.50.146 - 192.168.50.158",
+                    kebutuhan: 8,
+                    total: 14,
+                    chartData: [8, 6]
+                },
+                vlan20: {
+                    nama: "VLAN 20 - Keuangan",
+                    network: "192.168.50.96 /27",
+                    mask: "255.255.255.224",
+                    gateway: "192.168.50.97",
+                    range: "192.168.50.98 - 192.168.50.126",
+                    kebutuhan: 15,
+                    total: 30,
+                    chartData: [15, 15]
+                },
+                vlan30: {
+                    nama: "VLAN 30 - IT & Teknis",
+                    network: "192.168.50.64 /27",
+                    mask: "255.255.255.224",
+                    gateway: "192.168.50.65",
+                    range: "192.168.50.66 - 192.168.50.94",
+                    kebutuhan: 27,
+                    total: 30,
+                    chartData: [27, 3]
+                },
+                vlan40: {
+                    nama: "VLAN 40 - Marketing",
+                    network: "192.168.50.128 /28",
+                    mask: "255.255.255.240",
+                    gateway: "192.168.50.129",
+                    range: "192.168.50.130 - 192.168.50.142",
+                    kebutuhan: 12,
+                    total: 14,
+                    chartData: [12, 2]
+                },
+                vlan99: {
+                    nama: "VLAN 99 - Tamu (Wi-Fi)",
+                    network: "192.168.50.0 /26",
+                    mask: "255.255.255.192",
+                    gateway: "192.168.50.1",
+                    range: "192.168.50.2 - 192.168.50.62",
+                    kebutuhan: 31,
+                    total: 62,
+                    chartData: [31, 31]
+                }
+            },
+            testResults: {
+                test1: {
+                    title: "Tes Izin: Manajemen -> Keuangan",
+                    source: "Manajemen (VLAN 10)",
+                    dest: "Keuangan (VLAN 20)",
+                    expected: "BERHASIL",
+                    command: "C:\\> ping 192.168.50.98",
+                    actual: "BERHASIL (Reply from...)",
+                    actualClass: "result-success",
+                    analysis: "Sukses! Ini bukti utama kalau ACL kita jalan. Aturan 'permit' (boleh lewat) untuk VLAN 10 ke VLAN 20 terbukti berhasil."
+                },
+                test2: {
+                    title: "Tes Blokir: IT -> Keuangan",
+                    source: "IT & Teknis (VLAN 30)",
+                    dest: "Keuangan (VLAN 20)",
+                    expected: "GAGAL",
+                    command: "C:\\> ping 192.168.50.98",
+                    actual: "GAGAL (Destination host unreachable)",
+                    actualClass: "result-fail",
+                    analysis: "Sukses (Gagalnya itu sukses!). Ini bukti kalau aturan 'deny' (tolak) di ACL juga jalan. PC IT beneran nggak bisa tembus ke Keuangan. Aman."
+                },
+                test3: {
+                    title: "Tes Isolasi: Tamu -> Internal",
+                    source: "Tamu (VLAN 99)",
+                    dest: "Manajemen (VLAN 10)",
+                    expected: "GAGAL",
+                    command: "C:\\> ping 192.168.50.146",
+                    actual: "GAGAL (Destination host unreachable)",
+                    actualClass: "result-fail",
+                    analysis: "Sukses. ACL Tamu juga bekerja sempurna. Laptop tamu nggak bisa 'ngintip' ke jaringan internal sama sekali."
+                },
+                test4: {
+                    title: "Tes Konektivitas: PC -> Gateway",
+                    source: "Manajemen (VLAN 10)",
+                    dest: "Gateway-nya (VLAN 10)",
+                    expected: "BERHASIL",
+                    command: "C:\\> ping 192.168.50.145",
+                    actual: "BERHASIL (Reply from...)",
+                    actualClass: "result-success",
+                    analysis: "Sukses. Ini tes paling dasar. Buktinya, PC bisa 'ngobrol' sama Gateway-nya sendiri. Berarti settingan IP di PC dan settingan port di switch udah bener."
+                },
+                test5: {
+                    title: "Tes Routing: IT -> Marketing",
+                    source: "IT & Teknis (VLAN 30)",
+                    dest: "Marketing (VLAN 40)",
+                    expected: "BERHASIL",
+                    command: "C:\\> ping 192.168.50.130",
+                    actual: "BERHASIL (Reply from...)",
+                    actualClass: "result-success",
+                    analysis: "Sukses. Ini buat mastiin aja kalau router bisa nge-routing normal antar VLAN yang emang nggak kita pasang aturan ACL."
+                }
+            }
+        };
+
+        let ipChart;
+
+        function showSection(sectionId) {
+            document.querySelectorAll('.app-section').forEach(section => {
+                section.classList.add('hidden');
+            });
+            document.getElementById(`${sectionId}-section`).classList.remove('hidden');
+
+            document.querySelectorAll('.nav-link').forEach(link => {
+                link.classList.remove('nav-active');
+                link.classList.add('nav-inactive');
+                if (link.dataset.section === sectionId) {
+                    link.classList.add('nav-active');
+                    link.classList.remove('nav-inactive');
+                }
+            });
+            
+            document.getElementById('mobile-nav').value = sectionId;
+        }
+
+        function setupNavigation() {
+            document.querySelectorAll('.nav-link').forEach(link => {
+                link.addEventListener('click', (e) => {
+                    e.preventDefault();
+                    const sectionId = e.target.dataset.section;
+                    showSection(sectionId);
+                    window.location.hash = sectionId;
+                });
+            });
+            
+            document.getElementById('mobile-nav').addEventListener('change', (e) => {
+                 showSection(e.target.value);
+                 window.location.hash = e.target.value;
+            });
+
+            const hash = window.location.hash.substring(1);
+            if (hash) {
+                showSection(hash);
+            } else {
+                showSection('ringkasan');
+            }
+        }
+
+        function setupKonsepButtons() {
+            const deskripsiEl = document.getElementById('konsep-deskripsi');
+            document.querySelectorAll('.konsep-btn').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const konsepKey = btn.dataset.konsep;
+                    deskripsiEl.textContent = allData.konsep[konsepKey];
+                    deskripsiEl.classList.remove('hidden');
+                });
+            });
+        }
+
+        function createIPChart() {
+            const ctx = document.getElementById('ipAllocationChart').getContext('2d');
+            ipChart = new Chart(ctx, {
+                type: 'doughnut',
+                data: {
+                    labels: ['IP Dibutuhkan', 'IP Tersisa'],
+                    datasets: [{
+                        data: [8, 6],
+                        backgroundColor: [
+                            '#3b82f6', // blue-500
+                            '#e5e7eb'  // gray-200
+                        ],
+                        borderColor: '#ffffff'
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: {
+                            position: 'bottom',
+                        },
+                        tooltip: {
+                            callbacks: {
+                                label: function(context) {
+                                    return `${context.label}: ${context.raw} IP`;
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+        }
+
+        function updateIPPlan(vlanId) {
+            const data = allData.ipPlan[vlanId];
+            
+            document.getElementById('vlan-title').textContent = data.nama;
+            document.getElementById('vlan-network').textContent = data.network;
+            document.getElementById('vlan-mask').textContent = data.mask;
+            document.getElementById('vlan-gateway').textContent = data.gateway;
+            document.getElementById('vlan-range').textContent = data.range;
+            document.getElementById('vlan-kebutuhan').textContent = `${data.kebutuhan} IP`;
+            document.getElementById('vlan-total').textContent = `${data.total} IP`;
+            
+            ipChart.data.datasets[0].data = data.chartData;
+            ipChart.update();
+        }
+
+        function setupIPPlan() {
+            document.getElementById('vlan-select').addEventListener('change', (e) => {
+                updateIPPlan(e.target.value);
+            });
+            updateIPPlan('vlan10');
+        }
+
+        function showConfig(configId) {
+            document.querySelectorAll('.config-view').forEach(view => {
+                view.classList.add('hidden');
+            });
+            document.getElementById(`${configId}-config`).classList.remove('hidden');
+
+            document.querySelectorAll('.tab-btn').forEach(btn => {
+                btn.classList.remove('tab-active');
+                btn.classList.add('tab-inactive');
+                if (btn.dataset.config === configId) {
+                    btn.classList.add('tab-active');
+                    btn.classList.remove('tab-inactive');
+                }
+            });
+        }
+
+        function setupConfigTabs() {
+            document.querySelectorAll('.tab-btn').forEach(btn => {
+                btn.addEventListener('click', (e) => {
+                    showConfig(e.target.dataset.config);
+                });
+            });
+            showConfig('router');
+        }
+
+        function updateTestScenario(testId) {
+            const data = allData.testResults[testId];
+            
+            document.getElementById('test-title').textContent = data.title;
+            document.getElementById('test-source').textContent = data.source;
+            document.getElementById('test-dest').textContent = data.dest;
+            document.getElementById('test-expected').textContent = data.expected;
+            document.getElementById('test-command').textContent = data.command;
+            document.getElementById('test-actual').textContent = data.actual;
+            document.getElementById('test-analysis').textContent = data.analysis;
+            
+            const actualEl = document.getElementById('test-actual');
+            actualEl.classList.remove('result-success', 'result-fail');
+            actualEl.classList.add(data.actualClass);
+        }
+
+        function setupTestScenarios() {
+            document.getElementById('test-select').addEventListener('change', (e) => {
+                updateTestScenario(e.target.value);
+            });
+            updateTestScenario('test1');
+        }
+
+        document.addEventListener('DOMContentLoaded', () => {
+            setupNavigation();
+            setupKonsepButtons();
+            createIPChart();
+            setupIPPlan();
+            setupConfigTabs();
+            setupTestScenarios();
+        });
+    </script>
+</body>
+</html>
